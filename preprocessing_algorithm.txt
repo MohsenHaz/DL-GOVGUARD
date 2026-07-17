@@ -1,0 +1,151 @@
+================================================================================
+DL-GovGuard: Algorithm 1 - Data Preprocessing Pipeline
+================================================================================
+Reference: Section 3.2.2 of the paper
+"DL-GovGuard: A Deep Learning-Based Cyber Threat Prediction Framework
+for E-Governance Portals"
+================================================================================
+
+Input:  Raw multi-source event streams S = {S_network, S_syslog, S_alerts, S_threat_feeds}
+Output: Normalized feature matrix X of shape (N, 78) and label vector y
+
+--------------------------------------------------------------------------------
+1. DATA CLEANING
+--------------------------------------------------------------------------------
+1.1 For each stream s in S:
+        Remove records with missing mandatory fields (timestamp, source_id, event_type)
+
+1.2 Correct timestamp anomalies:
+        If |t_event - t_server| > threshold_tz:
+            Apply timezone correction
+
+1.3 Merge duplicates:
+        Group by (source_id, timestamp_1s, event_type)
+        Keep first occurrence
+
+--------------------------------------------------------------------------------
+2. ENTITY RESOLUTION (Graph-Based)
+--------------------------------------------------------------------------------
+2.1 Build entity graph G = (V, E)
+        Where V = {users, systems, services, endpoints}
+
+2.2 For each pair (v_i, v_j) sharing attributes (IP, username, session_id):
+        Add edge (v_i, v_j)
+
+2.3 Apply connected-component labeling to assign canonical entity IDs
+
+2.4 Replace all raw entity references with canonical IDs across all streams
+
+--------------------------------------------------------------------------------
+3. TEMPORAL ALIGNMENT
+--------------------------------------------------------------------------------
+3.1 Convert all timestamps to UTC
+
+3.2 For clock skew > 5 seconds:
+        Apply linear interpolation using NTP reference
+
+3.3 Bin events into 60-second windows for temporal feature extraction
+
+--------------------------------------------------------------------------------
+4. DATA ENRICHMENT
+--------------------------------------------------------------------------------
+4.1 Join with service criticality registry:
+        Add {service_tier, data_sensitivity, known_CVEs}
+
+4.2 Join with threat intelligence feeds:
+        Add {IOC_match, TTP_alignment, geo_risk_score}
+
+--------------------------------------------------------------------------------
+5. FEATURE EXTRACTION
+--------------------------------------------------------------------------------
+5.1 Extract 243 base features across 6 categories:
+        {temporal, graph, service, user, threat_intel, NLP}
+
+    Temporal (40 base features):
+        - Event counts per window, request rates, inter-event gaps
+        - Burst detection, off-hours flags, session durations
+        - Weekly pattern deviations, login frequencies
+        - Authentication failure counts, activity entropy
+
+    Graph (52 base features):
+        - Node centrality metrics (degree, betweenness, PageRank)
+        - Community membership, neighbor risk scores
+        - Subgraph attack densities, shortest paths to critical assets
+        - Edge addition rates, clustering coefficients
+        - Lateral movement indicators, multi-hop reachability
+
+    Service (38 base features):
+        - Service tier, data sensitivity scores, CVE counts
+        - API call counts, inter-service communication rates
+        - Dependency chain lengths, error rates
+        - Response time anomalies, access pattern deviations
+
+    User (35 base features):
+        - Session counts, auth failure ratios
+        - Admin action counts, role deviation scores
+        - Geo-risk flags, new device flags
+        - Privilege escalation indicators, credential reuse scores
+
+    ThreatIntel (42 base features):
+        - IOC match scores, TTP alignment scores
+        - Geopolitical risk scores, known APT IP flags
+        - CVE exploit active flags, threat feed alert counts
+        - Vulnerability exposure scores, darkweb mention flags
+
+    NLP (36 base features):
+        - Log sentiment scores, error keyword counts
+        - Threat term densities, injection pattern matches
+        - Log anomaly NLP scores, semantic deviation scores
+        - MITRE technique match scores
+
+--------------------------------------------------------------------------------
+6. FEATURE SELECTION
+--------------------------------------------------------------------------------
+6.1 Filter stage:
+        Compute mutual information MI(f_i, y) for each feature
+        Retain top-k features by MI score
+
+6.2 Wrapper stage:
+        Apply recursive feature elimination with 5-fold cross-validation
+        Stop at 78 features
+
+    Final selected features: 78 (see feature_schema.json for complete list)
+    Category breakdown:
+        Temporal:    12 features (T01-T12)
+        Graph:       12 features (G01-G12)
+        Service:     12 features (S01-S12)
+        User:        12 features (U01-U12)
+        ThreatIntel: 12 features (I01-I12)
+        NLP:         16 features (N01-N16)
+
+--------------------------------------------------------------------------------
+7. NORMALIZATION
+--------------------------------------------------------------------------------
+7.1 Numerical features:
+        Z-score normalization using training-split statistics only:
+        x_norm = (x - mu_train) / sigma_train
+
+7.2 Categorical features:
+        Domain-aware ordinal encoding
+        Example: Low=0 < Medium=1 < High=2 < Critical=3
+
+7.3 Binary features:
+        No normalization applied (values remain 0 or 1)
+
+7.4 Apply saved normalization parameters to validation and test splits
+        WITHOUT refitting (prevents data leakage)
+
+--------------------------------------------------------------------------------
+Return X (shape: N x 78), y (shape: N,)
+--------------------------------------------------------------------------------
+
+================================================================================
+TEMPORAL SPLIT PROTOCOL (Anti-Leakage)
+================================================================================
+- Training split:   70% of events, all occurring before T_train
+- Validation split: 15% of events, between T_train and T_val
+- Test split:       15% of events, all occurring after T_val
+- 30-day pre-incident windows are entirely contained within one split
+- Incidents whose windows straddle a boundary are excluded from both splits
+- Total excluded incidents: 47 (8.3% of 566 total labeled incidents)
+================================================================================
